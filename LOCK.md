@@ -1,43 +1,31 @@
-# Locked release: mouse_radar_pipeline v1.8.0
+# Locked release: mouse_radar_pipeline v1.9.0
 
 This release fixes the code of the breathing, apnea and heart-rate pipeline used for our paper, so that anyone can check
-they have exactly that code, byte for byte. Locked on 2026-11-24.
+they have exactly that code, byte for byte. Locked on 2026-12-08.
 
-## What changed since v1.7.0
+## What changed since v1.8.0
 
-v1.7.0 was locked on 2026-11-10, with lock digest
-`d39c26ca7cb257298fcd4516628cf8d5194fa515cd194ed4a8310530c69528fb`.
-It computed heart rate at the beat level only (`b2b`). v1.8.0 adds the **rate level** (`rate` step, `RATE.md`):
-the beat-level values, and where there are none, a rate tracker on still periods of 6 s or more.
-- The rate tracker is the `hr_curve` step of package versions 1.4–1.6, restored without change
-  (`engine/pll_tracker/`, `pipelines/hr_curve.py`).
-- Segmentation, breathing metrics, apnea, `hr` and `b2b` run the same code as in v1.7.0. Compared with
-  v1.7.0, the package files that differ are:
+v1.8.0 was locked on 2026-11-24, with lock digest
+`daf7174b1e01f19f320694c454eaf0efeefdd6edb6f3480941df6ac1daa78baa`.
+v1.9.0 adds an **optional segmentation fix** (`--segmentation fix` on `run.py segment` / `all`, `SEGFIX.md`):
+the same episodes and voxels, with each episode's breath/pause fit re-run using breath bounds and a pause ceiling set
+from each 8 s block's own breathing rate. It removes most breath merges in fast breathing.
+- **Without the flag, every output is the same as in v1.8.0.** The default segmentation, breathing metrics,
+  apnea, `hr`, `b2b` and `rate` run the same code; the paper's results use the defaults.
+- The fix (`engine/segfix.py`) is the research code's `methods.FIX` ported with the same constants and arithmetic. Its
+  settings were chosen on the 13 held-out WBP sessions, so its WBP scores are not a blind validation (`SEGFIX.md`).
+- Compared with v1.8.0, the package files that differ are:
 
-  - `B2B.md` (changed)
-  - `DEJUMP.md` (changed)
-  - `HEART_RATE.md` (changed)
-  - `HR_CURVE.md` (added)
-  - `RATE.md` (added)
   - `README.md` (changed)
-  - `engine/pll_tracker/beams.py` (added)
-  - `engine/pll_tracker/beamx.py` (added)
-  - `engine/pll_tracker/bh.py` (added)
-  - `engine/pll_tracker/pf.py` (added)
-  - `engine/pll_tracker/pll.py` (added)
-  - `engine/pll_tracker/pll_variants.py` (added)
-  - `engine/pll_tracker/variants.py` (added)
-  - `pipelines/__init__.py` (changed)
-  - `pipelines/hr_curve.py` (added)
+  - `SEGFIX.md` (added)
+  - `engine/segfix.py` (added)
+  - `engine/segmentation.py` (changed)
   - `pipelines/qc.py` (changed)
-  - `pipelines/rate.py` (added)
   - `run.py` (changed)
 
-**What this lock date means.** The rate-level settings (6 s periods, continuity band, 750 beats/min guard, merge with
-the beats) were chosen on 2026-11-11. Rate-level results produced before 2026-11-24 came from package 1.6's `hr`
-and `hr_curve` run next to v1.7.0; this release packages that code as one step (`RATE.md` describes the
-check that it gives the same output). The lock fixes the rate level from 2026-11-24 on. It is not a registration made
-before the earlier results were seen.
+**What this lock date means.** The fix's settings were chosen on 2026-11-27/28 and checked on heart rate on
+2026-12-06; this release packages that code. The lock fixes it from 2026-12-08 on. It is not a registration made before
+those results were seen.
 
 ## What is locked
 
@@ -88,5 +76,5 @@ files. The pipeline checks their SHA-256 on every run (`FROZEN_SHA256` in `pipel
 
 ## Provenance
 
-The code was exported from commit `862068bf8abdb6888bf7ed122e5d6fe6ea5e13cb` of the authors' development repository. In that repository the
-package tree is `e4508df4ed28fd88273cbd27141a04a88f12bcf1`. The exported bytes are the git blobs, not a working-tree copy.
+The code was exported from commit `974a54a12836a53333f0ccdf04a16c6b54cd5c5f` of the authors' development repository. In that repository the
+package tree is `eda3026314041aba15ba384ac8e50aad1df64708`. The exported bytes are the git blobs, not a working-tree copy.

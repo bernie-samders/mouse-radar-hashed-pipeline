@@ -12,7 +12,7 @@ import hashlib
 import os
 import sys
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 IGNORE_DIRS = {".git", "__pycache__", "outputs", "hr_work", "b2b_work", "hr_curve_work", "dejumped"}
 IGNORE_EXT = {".pyc", ".pyo", ".nbi", ".nbc"}

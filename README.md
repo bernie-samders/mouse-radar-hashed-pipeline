@@ -1,7 +1,7 @@
 # mouse_radar_pipeline
 
 A **barebones, self-contained** toolkit to turn one raw mouse radar experiment (a TI-radar `*_voxels.f32`
-power cube, e.g. a folder on the `G:\` drive) into breathing, heart-rate and motion metrics. It does nine things:
+power cube, e.g. a folder on the `G:\` drive) into breathing, heart-rate and motion metrics. It does ten things:
 
 1. **Segment** the recording into breaths and end-expiratory pauses with the **two-template DP** method,
    and save the segmentation (the `segments` substrate) so everything else reads from cache.
@@ -25,7 +25,11 @@ power cube, e.g. a folder on the `G:\` drive) into breathing, heart-rate and mot
    6 s or more with the continuity band; a period counts only if its heart SNR is above −3 dB and its heart rate is at
    most 750 bpm. This is the paper's "rate level"; b2b is its "beat level". **See [`RATE.md`](RATE.md)** before using
    the numbers.
-9. **Quality control** — after everything above is recomputed **from the stored voxels**, a plain-English
+9. **Optional FIX segmentation** (new in 1.9, off by default) — `--segmentation fix` re-fits the breath/pause
+   segmentation with breath limits and a pause ceiling set from each 8 s block's own breathing rate, which removes
+   most breath merges in fast breathing (WBP: breaths within 10 % 80 → 87 %, not a blind validation). Without the flag
+   every output is the same as in 1.8. **See [`SEGFIX.md`](SEGFIX.md)** before using it.
+10. **Quality control** — after everything above is recomputed **from the stored voxels**, a plain-English
    `PASS` / `REVIEW` / `FAIL` verdict on whether the recording is analyzable. It judges the *reprocessed*
    signal, **not** the live-capture summary, so it stops failing perfectly good (active/sick) recordings.
    **See [`QC.md`](QC.md) for the collaborator-facing explanation** of what changed and why.
@@ -64,6 +68,9 @@ python run.py all --exp "<experiment_dir>" --max-min 3
 
 # tag the genotype if you know it (A = wild-type, B = mutant). Optional — omit if unknown.
 python run.py all --exp "<experiment_dir>" --cohort A --age-weeks 8
+
+# optional (new in 1.9): the FIX segmentation, into its own output folder (SEGFIX.md)
+python run.py all --exp "<experiment_dir>" --segmentation fix --out outputs_fix
 ```
 
 Then, after processing several experiments, merge every experiment's metrics into master tables:
@@ -77,6 +84,7 @@ Outputs land under `outputs/` (override with `--out DIR`):
 | file | what |
 |---|---|
 | `outputs/segments/<rec>.json` / `.npz` | the two-template segmentation substrate (source of truth) |
+| `outputs/segments/default_dp/<rec>.*` | with `--segmentation fix` only: the default segmentation, kept next to the FIX one (SEGFIX.md) |
 | `outputs/metrics/<rec>.stettner.csv` / `.json` | Stettner breathing metrics (one row) |
 | `outputs/metrics/<rec>.pauses.csv` / `.json` | pause-length summary stats |
 | `outputs/metrics/<rec>.pause_hist.png` / `.csv` | pause-length histogram (figure + bin counts) |
@@ -106,8 +114,10 @@ Outputs land under `outputs/` (override with `--out DIR`):
 ```
 python run.py all      --exp DIR  [--out DIR] [--max-min N] [--cohort A|B] [--age-weeks W] [--skip-existing] [--workers N]
                        [--breath-bounds auto|default|LO,HI] [--dejump auto|on|off] [--keep-dejumped]
+                       [--segmentation default|fix]
 python run.py segment  --exp DIR  [--out DIR] [--max-min N] [--cohort A|B] [--age-weeks W] [--skip-existing]
                        [--breath-bounds auto|default|LO,HI]   # auto: re-segments breathers faster than ~250/min
+                       [--segmentation default|fix]           # fix: optional FIX segmentation (SEGFIX.md, new in 1.9)
 python run.py stettner --rec NAME [--seg DIR] [--out DIR]     # runs on a segmentation substrate
 python run.py pauses   --rec NAME [--seg DIR] [--out DIR]     # runs on a segmentation substrate
 python run.py motion   --exp DIR  [--out DIR] [--max-min N]   # runs on the raw cube directly
@@ -141,6 +151,11 @@ breaths against the 0.20 s minimum. ng511 on 10-21 breathed at 267/min, was coun
 breath motions at the bound (normal mice 1–3 %). A segmentation with ≥ 15 % of clean-run breath motions at the minimum
 and a spectral rate ≥ 240/min is re-segmented with the fast bounds the same way, and QC flags it *REVIEW* if it is used
 anyway (`breathing_clipped`).
+
+**FIX segmentation** (new in 1.9). `--segmentation fix` segments as by default, then re-fits each episode's
+breath/pause DP with FIX (`engine/segfix.py`), keeps the default segmentation in `outputs/segments/default_dp/` and
+records `"segmentation": "fix"` in the segments json. Every later step reads the FIX segments. `python
+engine/segfix.py outputs/segments/<rec>` converts an existing substrate. See [`SEGFIX.md`](SEGFIX.md).
 
 **July-2026 captures.** With `--dejump auto` (default), `all` / `hr` / `b2b` / `rate` read the cube once (~1 min per 10 GB),
 cache the result in `<rec>.dejump.json`, and if the cube has the July file-step grid or ≥ 1 dropped frame per minute,
@@ -201,6 +216,7 @@ engine/                       the reusable radar signal-processing core (numpy/s
   fast_dp.py                  numba-JIT, bit-identical drop-in for the DP hot loop
   eqradio_hr.py, resp_segment.py, common.py    DP support (template warp, segment bounds, io helpers)
   segmentation.py             raw experiment  ->  segments substrate  (the front-end)
+  segfix.py                   the optional FIX re-fit of the breath/pause segments (new in 1.9; see SEGFIX.md)
   substrate.py                load a substrate -> per-cycle (breath, pause, Ttot) series
   morphology.py               within-cycle Ti/Te + post-inspiratory plateau from the conditioned trace
   phase_lib.py, stettner_metrics.py, core.py   windowing / CV / coupling helpers for the metrics
@@ -232,6 +248,7 @@ B2B.md                        collaborator-facing: beat-to-beat heart rate, its 
 RATE.md                       collaborator-facing: the rate level (beats, else the rate tracker), its ECG checks, caveats
 HR_CURVE.md                   the rate tracker itself (the 1.4-1.6 hr_curve step): heart-SNR grades, method, ECG scores
 DEJUMP.md                     collaborator-facing: the July-2026 capture artifacts, the repair, its validation, caveats
+SEGFIX.md                     collaborator-facing: the optional FIX segmentation, what it changes, its WBP / ECG checks
 docs/                         validation figures: radar heart rate vs implanted ECG on mice 508 and 507 day 2
 outputs/                      created at run time (segments/ + metrics/); safe to delete/regenerate
 ```
@@ -361,6 +378,10 @@ why the toolkit is "per-experiment metrics" and **not** a genotype test.
   heart-rate steps; `run.py` hands that copy to the pipelines with `DEJUMP = True` (`hr`, `b2b`, `rate`) and the raw cube
   to everything else. The copy's per-voxel level is arbitrary (positivity constant), so never feed it to level-based
   pipelines.
+- `engine/segfix.py` (new in 1.9) is a port of the research `methods.FIX`
+  (`output/paper_figs/wbp_validation/segfix/methods.py`): same constants and arithmetic, checked segment-identical on
+  80 recordings. It only re-runs `segmentation._episode_segments` with per-block knobs on the stored `raw`;
+  `_episode_segments` accepts a knob function for this, and with a plain dict (the default) it is unchanged.
 - To validate a change without `G:\`, run the metric pipelines against an existing substrate directory via
   `--seg <dir>` (e.g. a previously-built `outputs/segments`) and diff the CSVs.
 - Metric provenance and the physiology/gotchas live in this README and in the per-file docstrings; there is

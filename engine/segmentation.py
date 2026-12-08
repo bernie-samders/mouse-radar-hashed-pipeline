@@ -65,7 +65,8 @@ def seg_kw(breath_bounds=None):
 def _episode_segments(xd, fs125, t0e, win_s=8.0, kw=SEG_KW):
     """FULL DP breath(0)/pause(1) segmentation over an episode's conditioned trace, in NON-overlapping
     8 s windows (the DP is superlinear in length).  Returns [n_seg, 5] float32; times are ABSOLUTE
-    recording seconds.  Strict B<->P alternation, so consecutive rows pair into cycles."""
+    recording seconds.  Strict B<->P alternation, so consecutive rows pair into cycles.
+    kw: the DP knobs, or a function (8 s block, fs125) -> knobs (segfix.fix_kw, new in 1.9)."""
     n = xd.size; w = int(win_s * fs125); lo = int(3 * fs125)
     if n < lo:
         return np.zeros((0, 5), np.float32)
@@ -74,7 +75,7 @@ def _episode_segments(xd, fs125, t0e, win_s=8.0, kw=SEG_KW):
         seg = xd[a:a + w]
         if seg.size < lo:
             break
-        res = F.segment_two_fast(seg, fs125, **kw)
+        res = F.segment_two_fast(seg, fs125, **(kw(seg, fs125) if callable(kw) else kw))
         fitmap = {(p["a"], p["b"]): p["fit_tol"] for p in res["per"]}
         base = t0e + a / fs125
         for (s0, s1, kd) in res["segments"]:

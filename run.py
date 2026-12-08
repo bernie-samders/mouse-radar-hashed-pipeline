@@ -2,8 +2,9 @@ r"""run.py -- top-level driver for the mouse radar pipeline.
 
     python run.py all      --exp <raw_experiment_dir> [--out DIR] [--max-min N] [--cohort A|B] [--age-weeks W]
                            [--workers N] [--breath-bounds auto|default|LO,HI] [--dejump auto|on|off] [--keep-dejumped]
+                           [--segmentation default|fix]
     python run.py segment  --exp <raw_experiment_dir> [--out DIR] [--max-min N] [--cohort A|B]
-                           [--breath-bounds auto|default|LO,HI]
+                           [--breath-bounds auto|default|LO,HI] [--segmentation default|fix]
     python run.py stettner --rec <recording_name>  [--seg DIR] [--out DIR]
     python run.py pauses   --rec <recording_name>  [--seg DIR] [--out DIR]
     python run.py motion   --exp <raw_experiment_dir> [--out DIR] [--max-min N]
@@ -38,6 +39,11 @@ can drop single frames, which buries the heart. With --dejump auto (the default)
 cube once and, when it has the file-step grid or dropouts, run the heart-rate steps on a repaired copy written to
 <out>/dejumped/ (`all` deletes it afterwards unless --keep-dejumped). Breathing / apnea / motion always use the raw cube.
 `on` = repair whenever any jump is found; `off` = never. `dejump` alone writes (or, --detect-only, just reports) a copy.
+
+FIX segmentation (new in 1.9, opt-in, SEGFIX.md): --segmentation fix segments as by default (same episodes, voxels and
+fast-bounds check), then re-fits each episode's breath/pause DP with breath bounds and a pause ceiling set from each 8 s
+block's own breathing rate (engine/segfix.py). The default segmentation is kept in <out>/segments/default_dp/. Without
+the flag every output is the same as in 1.8.
 """
 from __future__ import annotations
 import os, sys, csv, glob, argparse
@@ -50,11 +56,14 @@ for _p in (os.path.join(_HERE, "engine"), os.path.join(_HERE, "pipelines"), _HER
 import segmentation as SEG
 import voxel_store as VS
 import dejump as DJ
+import segfix as SF
 from pipelines import REGISTRY, PIPELINES, EXTRA, QC
 
 DEF_OUT = os.path.join(_HERE, "outputs")
 DJ_HELP = ("July-2026 capture-build jumps (DEJUMP.md): auto (default) = run the heart-rate steps on a repaired copy "
            "when the cube has the file-step grid or dropouts; on = whenever any jump is found; off = raw cube")
+SEG_HELP = ("segmentation: default (the 1.8 segmentation) or fix (default episodes, then the breath/pause DP re-fitted "
+            "with per-block breath bounds and pause ceiling, SEGFIX.md; the default one is kept in segments/default_dp/)")
 BB_HELP = ("segmenter breath-motion bounds: auto (default: 0.20,0.35 s, re-segmented with 0.12,0.21 when the breath "
            "check finds halved or clipped breathing), default (0.20,0.35, never re-segment) or LO,HI in s")
 
@@ -69,7 +78,8 @@ def _log(*a):
     print(*a, flush=True)
 
 
-def cmd_segment(exp, out_root, max_min=None, cohort=None, age_weeks=None, skip_existing=False, breath_bounds="auto"):
+def cmd_segment(exp, out_root, max_min=None, cohort=None, age_weeks=None, skip_existing=False, breath_bounds="auto",
+                segmentation="default"):
     seg_dir, _ = _dirs(out_root)
     meta_extra = {}
     if cohort is not None:
@@ -78,9 +88,23 @@ def cmd_segment(exp, out_root, max_min=None, cohort=None, age_weeks=None, skip_e
         meta_extra["age_weeks"] = age_weeks
     mode = str(breath_bounds or "auto").lower()
     bounds = None if mode in ("auto", "default") else SEG.parse_bounds(breath_bounds)
+    fix = str(segmentation or "default").lower() == SF.NAME
+    if skip_existing:                                   # an existing substrate counts only if it is the asked-for kind
+        import json
+        jf = os.path.join(seg_dir, VS.rec_name(exp) + ".json")
+        have = json.load(open(jf)).get("segmentation", "default") if os.path.exists(jf) else None
+        if have == SF.NAME and fix:
+            _log(f"[segment][skip] {VS.rec_name(exp)} exists (FIX)")
+            return json.load(open(jf))
+        if have == SF.NAME:
+            _log(f"[segment] {VS.rec_name(exp)}: the existing segmentation is FIX; re-segmenting with the default")
+            skip_existing = False
     res = SEG.segment_experiment(exp, seg_dir, max_min=max_min, skip_existing=skip_existing,
                                  meta_extra=meta_extra, log=_log, breath_bounds=bounds)
-    return _breath_check(exp, seg_dir, res, auto=mode == "auto", max_min=max_min, meta_extra=meta_extra)
+    res = _breath_check(exp, seg_dir, res, auto=mode == "auto", max_min=max_min, meta_extra=meta_extra)
+    if fix:
+        res = SF.resegment(seg_dir, res["recording"], log=_log)
+    return res
 
 
 def _breath_check(exp, seg_dir, res, auto, max_min=None, meta_extra=None):
@@ -168,10 +192,10 @@ def _hr_exp(exp, out_root, rec, mode):
 
 
 def cmd_all(exp, out_root, max_min=None, cohort=None, age_weeks=None, skip_existing=False, workers=None,
-            breath_bounds=None, dejump="auto", keep_dejumped=False):
+            breath_bounds=None, dejump="auto", keep_dejumped=False, segmentation="default"):
     seg_dir, met_dir = _dirs(out_root)
     res = cmd_segment(exp, out_root, max_min=max_min, cohort=cohort, age_weeks=age_weeks,
-                      skip_existing=skip_existing, breath_bounds=breath_bounds)
+                      skip_existing=skip_existing, breath_bounds=breath_bounds, segmentation=segmentation)
     rec = res["recording"]
     hr_exp = None
     for mod in PIPELINES:
@@ -266,11 +290,13 @@ def main(argv=None):
     p.add_argument("--breath-bounds", default=None, help=BB_HELP)
     p.add_argument("--dejump", default="auto", choices=("auto", "on", "off"), help=DJ_HELP)
     p.add_argument("--keep-dejumped", action="store_true", help="keep the repaired cube copy in <out>/dejumped/")
+    p.add_argument("--segmentation", default="default", choices=("default", "fix"), help=SEG_HELP)
 
     p = sub.add_parser("segment"); p.add_argument("--exp", required=True); p.add_argument("--out", default=DEF_OUT)
     p.add_argument("--max-min", type=float, default=None); p.add_argument("--cohort", default=None)
     p.add_argument("--age-weeks", type=float, default=None); p.add_argument("--skip-existing", action="store_true")
     p.add_argument("--breath-bounds", default=None, help=BB_HELP)
+    p.add_argument("--segmentation", default="default", choices=("default", "fix"), help=SEG_HELP)
 
     for name in REGISTRY:
         p = sub.add_parser(name)
@@ -307,10 +333,11 @@ def main(argv=None):
     if args.cmd == "all":
         cmd_all(args.exp, args.out, max_min=args.max_min, cohort=args.cohort, age_weeks=args.age_weeks,
                 skip_existing=args.skip_existing, workers=args.workers, breath_bounds=args.breath_bounds,
-                dejump=args.dejump, keep_dejumped=args.keep_dejumped); return 0
+                dejump=args.dejump, keep_dejumped=args.keep_dejumped, segmentation=args.segmentation); return 0
     if args.cmd == "segment":
         cmd_segment(args.exp, args.out, max_min=args.max_min, cohort=args.cohort, age_weeks=args.age_weeks,
-                    skip_existing=args.skip_existing, breath_bounds=args.breath_bounds); return 0
+                    skip_existing=args.skip_existing, breath_bounds=args.breath_bounds,
+                    segmentation=args.segmentation); return 0
     if args.cmd == "combine":
         cmd_combine(args.out); return 0
     if args.cmd == "dejump":

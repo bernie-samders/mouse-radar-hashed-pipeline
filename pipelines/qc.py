@@ -243,7 +243,12 @@ def assess(rec, out_dir=None):
     except Exception:
         pass
     reseg = bool((meta.get("breath_check") or {}).get("resegmented"))
-    if bchk is not None and bchk["halved"]:
+    if bchk is not None and bchk["halved"] and meta.get("segmentation") == "fix":
+        add("breath_count", "review",
+            f"The FIX segmentation counted every other breath (spectral {bchk['spec_bpm']:.0f}/min vs segmenter "
+            f"{bchk['dp_bpm']:.0f}/min): the mouse probably breathes faster than FIX's 360/min ceiling. Use the default "
+            f"segmentation for this recording (kept in segments/default_dp/; SEGFIX.md).")
+    elif bchk is not None and bchk["halved"]:
         add("breath_count", "review",
             f"The segmentation counted every other breath (spectral {bchk['spec_bpm']:.0f}/min vs segmenter "
             f"{bchk['dp_bpm']:.0f}/min). Breathing rate, cycle timing, apneas and heart rate are all built on a "
